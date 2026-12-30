@@ -1,5 +1,7 @@
 # TrayHeadlines (`WinCHeadlines`)
 
+![TrayHeadlines popup open on Windows 11](Assets/screenshot.jpg)
+
 A lightweight Windows 11 system tray RSS/Atom headline reader built with C#, .NET 10, and Windows Forms (`WinForms`), using only built-in .NET libraries (no third-party NuGet packages).
 
 ---
