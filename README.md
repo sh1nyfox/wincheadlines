@@ -108,4 +108,10 @@ Get-FileHash .\bin\Release\net10.0-windows\win-x64\publish\WinCHeadlines.exe -Al
   - The icon file at `Assets\tray-logo.ico`
 - **Keep build outputs out of Git**: Use a `.gitignore` file to exclude `bin/`, `obj/`, user-specific IDE files (e.g., `.vs/`), and any local scratch files before committing or pushing.
 - **Do not commit secrets or signing keys**: Never check code-signing certificates (`.pfx`, `.p12`), signing passwords, or private tokens into the repository.
-- **Logo & trademark rights**: `Assets\tray-logo.ico` and references to *Windows Central* are intended for personal use. Before redistributing binaries or publishing a public fork, verify trademark/logo permissions or replace the icon and branding with your own assets.
+- **Logo & trademark rights**: `Assets\tray-logo.ico` and references to *Windows Central* are not covered by the MIT License. Before redistributing modified binaries or publishing a public fork, replace the icon and branding with your own assets unless you have permission to use them.
+
+---
+
+## License
+
+The source code in this repository is licensed under the [MIT License](LICENSE). Third-party trademarks, names, and brand assets (including *Windows Central* branding and `Assets\tray-logo.ico`) remain the property of their respective owners.
