@@ -11,7 +11,7 @@ A lightweight Windows 11 system tray RSS/Atom headline reader built with C#, .NE
 `TrayHeadlines` runs quietly in the Windows notification area (system tray) and gives one-click access to the latest headlines from Windows Central without keeping a browser tab open.
 
 - **System tray icon**: Uses the embedded `Assets\tray-logo.ico` (with a fallback to `SystemIcons.Information`) and tooltip `"Windows Central Headlines"`.
-- **Dark-themed popup**: Left-clicking the tray icon opens a `360×440` borderless dark popup (`#1E1E1E` background) with a `#CE0F5F` header bar showing the feed title, last-updated time, and a **Refresh** button.
+- **Dark-themed popup**: Left-clicking the tray icon opens a `360×440` borderless dark popup (`#1E1E1E` background) with a `#CE0F5F` header bar showing the feed title, last-updated time, and a **Refresh** button, plus a custom slim dark scrollbar that matches the window theme.
 - **Latest 10 headlines**: Fetches and parses `https://www.windowscentral.com/feeds.xml`, sorting items newest-first and displaying up to 10 headlines with relative timestamps (`just now`, `Xm ago`, `Xh ago`, `Xd ago`, or `MMM d`).
 - **Auto-refresh**: Fetches immediately on launch and refreshes automatically every **15 minutes** in the background.
 - **Click-to-open**: Clicking any headline opens its `http`/`https` link in your default browser and hides the popup.
@@ -42,8 +42,9 @@ The project is split across four small source files plus the project configurati
 - **Background timer & UI-thread marshaling (`TrayApplicationContext.cs`, `HeadlinesPopupForm.cs`)**:
   - `RunBackgroundRefreshLoopAsync` runs an initial fetch and then polls every 15 minutes using `PeriodicTimer`, guarded by a `SemaphoreSlim(1, 1)` (`_refreshGate`) to prevent overlapping refreshes and cancelled cleanly via `_shutdownCts`.
   - `HeadlinesPopupForm` creates its Win32 handle on the UI thread during construction (`_ = Handle;`), and `SetLoading` / `UpdateHeadlines` check `InvokeRequired` and marshal updates onto the UI thread via `BeginInvoke`.
-- **Popup positioning & auto-hide (`HeadlinesPopupForm.cs`, `TrayApplicationContext.cs`)**:
+- **Popup positioning, scrolling & auto-hide (`HeadlinesPopupForm.cs`, `TrayApplicationContext.cs`)**:
   - `ShowAtBottomRight()` places the `TopMost`, `ShowInTaskbar = false` popup in the bottom-right corner of the cursor's current display `WorkingArea` with a 12 px edge margin.
+  - Headlines render inside a clipped viewport paired with a custom `SlimScrollBar` (8 px dark track with a 6 px rounded pill thumb supporting mouse-wheel scrolling, track clicking, and thumb dragging, hidden automatically when all items fit).
   - Losing focus triggers `OnDeactivate`, which hides the popup and records a tick timestamp. A `250 ms` toggle debounce (`ToggleDebounceMs`) ensures clicking the tray icon while the popup is open closes it rather than immediately reopening it.
 - **Browser launch (`HeadlinesPopupForm.cs`, `TrayApplicationContext.cs`)**:
   - Headline clicks validate that the URL is an absolute `http` or `https` URI before calling `Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })` and hiding the popup. **Open website** uses the same `UseShellExecute = true` call.
