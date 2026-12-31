@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 
 namespace TrayHeadlines;
 
@@ -6,6 +7,7 @@ internal sealed class HeadlinesPopupForm : Form
 {
     private const int MarginFromEdge = 12;
     private const int ContentHorizontalInset = 16;
+    private const int ScrollBarWidth = 8;
 
     private static readonly Color BackgroundColor = Color.FromArgb(0x1E, 0x1E, 0x1E);
     private static readonly Color HeaderBackgroundColor = Color.FromArgb(0xCE, 0x0F, 0x5F);
@@ -14,11 +16,16 @@ internal sealed class HeadlinesPopupForm : Form
     private static readonly Color HeaderTextColor = Color.FromArgb(0xFF, 0xFF, 0xFF);
     private static readonly Color HoverColor = Color.FromArgb(0x2B, 0x2B, 0x2E);
     private static readonly Color BorderColor = Color.FromArgb(0x3A, 0x3A, 0x3E);
+    private static readonly Color ScrollThumbColor = Color.FromArgb(0x4A, 0x4A, 0x4E);
+    private static readonly Color ScrollThumbHoverColor = Color.FromArgb(0x68, 0x68, 0x6E);
+    private static readonly Color ScrollThumbDragColor = Color.FromArgb(0x82, 0x82, 0x88);
     private static readonly Color PrimaryTextColor = Color.FromArgb(0xF3, 0xF3, 0xF3);
     private static readonly Color SecondaryTextColor = Color.FromArgb(0xA6, 0xA6, 0xA6);
     private static readonly Color ErrorTextColor = Color.FromArgb(0xEB, 0x91, 0x91);
 
+    private readonly Panel _scrollViewport;
     private readonly FlowLayoutPanel _itemsPanel;
+    private readonly SlimScrollBar _scrollBar;
     private readonly Button _refreshButton;
     private readonly Label _lastUpdatedLabel;
     private readonly Label _errorBanner;
@@ -30,6 +37,7 @@ internal sealed class HeadlinesPopupForm : Form
 
     private IReadOnlyList<FeedItem> _currentItems = [];
     private DateTimeOffset? _lastUpdatedAt;
+    private int _scrollOffset;
 
     public event EventHandler? DeactivatedByFocusLoss;
     public event EventHandler? RefreshRequested;
@@ -128,7 +136,7 @@ internal sealed class HeadlinesPopupForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = BackgroundColor,
-            Padding = new Padding(15, 0, 15, 13)
+            Padding = new Padding(15, 0, 6, 13)
         };
 
         _errorBanner = new Label
@@ -138,22 +146,44 @@ internal sealed class HeadlinesPopupForm : Form
             MaximumSize = new Size(contentWidth, 0),
             Font = _headerMetaFont,
             ForeColor = ErrorTextColor,
-            Padding = new Padding(0, 6, 0, 2),
+            Padding = new Padding(0, 6, 9, 2),
             Visible = false
+        };
+
+        _scrollViewport = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = BackgroundColor,
+            Margin = Padding.Empty
         };
 
         _itemsPanel = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Location = Point.Empty,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
-            AutoScroll = true,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            AutoScroll = false,
             BackColor = BackgroundColor,
             Margin = Padding.Empty,
             Padding = new Padding(0, 8, 0, 0)
         };
 
-        bodyPanel.Controls.Add(_itemsPanel);
+        _scrollBar = new SlimScrollBar(ScrollThumbColor, ScrollThumbHoverColor, ScrollThumbDragColor)
+        {
+            Dock = DockStyle.Right,
+            Width = ScrollBarWidth,
+            BackColor = BackgroundColor
+        };
+        _scrollBar.ValueChanged += (_, _) => SetScrollOffset(_scrollBar.Value);
+
+        _scrollViewport.Controls.Add(_itemsPanel);
+        _scrollViewport.SizeChanged += (_, _) => UpdateScrollBar();
+        _itemsPanel.SizeChanged += (_, _) => UpdateScrollBar();
+
+        bodyPanel.Controls.Add(_scrollViewport);
+        bodyPanel.Controls.Add(_scrollBar);
         bodyPanel.Controls.Add(_errorBanner);
 
         Controls.Add(bodyPanel);
@@ -259,7 +289,10 @@ internal sealed class HeadlinesPopupForm : Form
         {
             ClearItems();
 
-            int itemWidth = ClientSize.Width - (ContentHorizontalInset * 2) - SystemInformation.VerticalScrollBarWidth - 4;
+            int availableWidth = _scrollViewport.ClientSize.Width > 0
+                ? _scrollViewport.ClientSize.Width
+                : ClientSize.Width - (ContentHorizontalInset * 2) - ScrollBarWidth;
+            int itemWidth = Math.Max(100, availableWidth - 6);
             foreach (FeedItem item in items)
             {
                 _itemsPanel.Controls.Add(CreateItemControl(item, itemWidth, now));
@@ -267,8 +300,11 @@ internal sealed class HeadlinesPopupForm : Form
         }
         finally
         {
-            _itemsPanel.ResumeLayout();
+            _itemsPanel.ResumeLayout(true);
         }
+
+        SetScrollOffset(0);
+        UpdateScrollBar();
     }
 
     private void ShowStatusMessage(string message, Color textColor)
@@ -292,8 +328,56 @@ internal sealed class HeadlinesPopupForm : Form
         }
         finally
         {
-            _itemsPanel.ResumeLayout();
+            _itemsPanel.ResumeLayout(true);
         }
+
+        SetScrollOffset(0);
+        UpdateScrollBar();
+    }
+
+    private void UpdateScrollBar()
+    {
+        int viewportHeight = _scrollViewport.ClientSize.Height;
+        int contentHeight = _itemsPanel.Height;
+        int maxScroll = Math.Max(0, contentHeight - viewportHeight);
+
+        if (_scrollOffset > maxScroll)
+        {
+            _scrollOffset = maxScroll;
+            _itemsPanel.Top = -_scrollOffset;
+        }
+
+        _scrollBar.UpdateMetrics(viewportHeight, contentHeight, _scrollOffset);
+    }
+
+    private void SetScrollOffset(int offset)
+    {
+        int maxScroll = Math.Max(0, _itemsPanel.Height - _scrollViewport.ClientSize.Height);
+        int clamped = Math.Clamp(offset, 0, maxScroll);
+        if (_scrollOffset == clamped && _itemsPanel.Top == -clamped)
+        {
+            return;
+        }
+
+        _scrollOffset = clamped;
+        _itemsPanel.Top = -_scrollOffset;
+        _scrollBar.UpdateMetrics(_scrollViewport.ClientSize.Height, _itemsPanel.Height, _scrollOffset);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+
+        if (_itemsPanel.Height <= _scrollViewport.ClientSize.Height)
+        {
+            return;
+        }
+
+        int scrollLines = SystemInformation.MouseWheelScrollLines > 0
+            ? SystemInformation.MouseWheelScrollLines
+            : 3;
+        int deltaPixels = (int)Math.Round(-e.Delta / 120.0 * scrollLines * 16);
+        SetScrollOffset(_scrollOffset + deltaPixels);
     }
 
     private Panel CreateItemControl(FeedItem item, int width, DateTimeOffset now)
@@ -475,5 +559,223 @@ internal sealed class HeadlinesPopupForm : Form
         base.OnPaint(e);
         using var borderPen = new Pen(BorderColor, 1);
         e.Graphics.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+    }
+
+    private sealed class SlimScrollBar : Control
+    {
+        private const int TrackTopPadding = 8;
+        private const int TrackBottomPadding = 2;
+        private const int ThumbWidth = 6;
+        private const int MinThumbHeight = 28;
+
+        private readonly Color _thumbColor;
+        private readonly Color _thumbHoverColor;
+        private readonly Color _thumbDragColor;
+        private int _viewportHeight;
+        private int _contentHeight;
+        private int _value;
+        private bool _isHovered;
+        private bool _isDragging;
+        private int _dragStartY;
+        private int _dragStartValue;
+
+        public int Value => _value;
+
+        public event EventHandler? ValueChanged;
+
+        public SlimScrollBar(Color thumbColor, Color thumbHoverColor, Color thumbDragColor)
+        {
+            _thumbColor = thumbColor;
+            _thumbHoverColor = thumbHoverColor;
+            _thumbDragColor = thumbDragColor;
+
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.UserPaint,
+                true);
+            TabStop = false;
+        }
+
+        private int MaxValue => Math.Max(0, _contentHeight - _viewportHeight);
+        private bool CanScroll => _contentHeight > _viewportHeight && _viewportHeight > 0;
+
+        public void UpdateMetrics(int viewportHeight, int contentHeight, int value)
+        {
+            int newViewport = Math.Max(0, viewportHeight);
+            int newContent = Math.Max(0, contentHeight);
+            int max = Math.Max(0, newContent - newViewport);
+            int newValue = Math.Clamp(value, 0, max);
+
+            if (_viewportHeight == newViewport && _contentHeight == newContent && _value == newValue)
+            {
+                return;
+            }
+
+            _viewportHeight = newViewport;
+            _contentHeight = newContent;
+            _value = newValue;
+            Cursor = CanScroll ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        private Rectangle GetThumbRectangle()
+        {
+            if (!CanScroll)
+            {
+                return Rectangle.Empty;
+            }
+
+            int trackHeight = Height - TrackTopPadding - TrackBottomPadding;
+            if (trackHeight <= 0)
+            {
+                return Rectangle.Empty;
+            }
+
+            int thumbHeight = Math.Clamp(
+                (int)Math.Round((double)_viewportHeight / _contentHeight * trackHeight),
+                Math.Min(MinThumbHeight, trackHeight),
+                trackHeight);
+
+            int scrollableTrack = trackHeight - thumbHeight;
+            int thumbTop = TrackTopPadding + (scrollableTrack > 0
+                ? (int)Math.Round((double)_value / MaxValue * scrollableTrack)
+                : 0);
+
+            int thumbLeft = Math.Max(0, (Width - ThumbWidth) / 2);
+            return new Rectangle(thumbLeft, thumbTop, ThumbWidth, thumbHeight);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+
+            Rectangle thumb = GetThumbRectangle();
+            if (thumb.IsEmpty)
+            {
+                return;
+            }
+
+            Color color = _isDragging
+                ? _thumbDragColor
+                : _isHovered
+                    ? _thumbHoverColor
+                    : _thumbColor;
+
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using GraphicsPath path = CreatePillPath(thumb);
+            using var brush = new SolidBrush(color);
+            e.Graphics.FillPath(brush, path);
+        }
+
+        private static GraphicsPath CreatePillPath(Rectangle rect)
+        {
+            var path = new GraphicsPath();
+            int diameter = Math.Min(rect.Width, rect.Height);
+            if (diameter <= 0)
+            {
+                path.AddRectangle(rect);
+                return path;
+            }
+
+            var topArc = new Rectangle(rect.X, rect.Y, diameter, diameter);
+            var bottomArc = new Rectangle(rect.X, rect.Bottom - diameter, diameter, diameter);
+            path.AddArc(topArc, 180, 180);
+            path.AddArc(bottomArc, 0, 180);
+            path.CloseFigure();
+            return path;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (CanScroll && !_isHovered)
+            {
+                _isHovered = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_isHovered)
+            {
+                _isHovered = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || !CanScroll)
+            {
+                return;
+            }
+
+            Rectangle thumb = GetThumbRectangle();
+            int trackHeight = Height - TrackTopPadding - TrackBottomPadding;
+            int scrollableTrack = trackHeight - thumb.Height;
+
+            if (!thumb.Contains(e.Location) && scrollableTrack > 0)
+            {
+                int targetTop = Math.Clamp(e.Y - TrackTopPadding - (thumb.Height / 2), 0, scrollableTrack);
+                int targetValue = (int)Math.Round((double)targetTop / scrollableTrack * MaxValue);
+                SetValueFromUser(targetValue);
+            }
+
+            _isDragging = true;
+            _dragStartY = e.Y;
+            _dragStartValue = _value;
+            Capture = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_isDragging || !CanScroll)
+            {
+                return;
+            }
+
+            Rectangle thumb = GetThumbRectangle();
+            int trackHeight = Height - TrackTopPadding - TrackBottomPadding;
+            int scrollableTrack = trackHeight - thumb.Height;
+            if (scrollableTrack <= 0)
+            {
+                return;
+            }
+
+            int deltaY = e.Y - _dragStartY;
+            int deltaValue = (int)Math.Round((double)deltaY / scrollableTrack * MaxValue);
+            SetValueFromUser(_dragStartValue + deltaValue);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_isDragging)
+            {
+                _isDragging = false;
+                Capture = false;
+                Invalidate();
+            }
+        }
+
+        private void SetValueFromUser(int newValue)
+        {
+            int clamped = Math.Clamp(newValue, 0, MaxValue);
+            if (_value == clamped)
+            {
+                return;
+            }
+
+            _value = clamped;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 }
